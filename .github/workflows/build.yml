@@ -20,13 +20,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          # Pin the commit under test. On pull_request events github.sha is an
-          # ephemeral merge commit (refs/pull/N/merge) that GitHub recreates or
-          # drops; checking it out races and fails with
-          # "couldn't find remote ref <sha>". The head commit always exists.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        # v7 is the first line that initialises the local repository with the
+        # object format of the remote (actions/checkout#2439, released in
+        # v6.0.3). This repository uses SHA-256 object IDs, and earlier versions
+        # always init a SHA-1 repo, so the fetch dies with
+        # "fatal: couldn't find remote ref <64-hex>" and git exit 128.
+        uses: actions/checkout@v7
 
       - name: Install toolchain, loader and a software driver
         run: |
@@ -81,9 +80,7 @@ jobs:
     runs-on: windows-2022
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        uses: actions/checkout@v7
 
       # windows-2022 ships CMake 3.31 and Ninja 1.13 but no Vulkan SDK.
       - name: Install Vulkan SDK
