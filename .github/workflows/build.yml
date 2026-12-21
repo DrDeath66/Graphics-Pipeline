@@ -89,6 +89,36 @@ jobs:
           install_runtime: true
           cache: true
           stripdown: true
+          # The runner has no GPU driver. Lavapipe is Mesa's software Vulkan ICD;
+          # the action registers its manifest in the Windows Vulkan driver
+          # registry key, which the loader reads even for elevated processes
+          # (which ignore VK_DRIVER_FILES / VK_ICD_FILENAMES).
+          install_lavapipe: true
+
+      # With the actions cache, the SDK is restored without reinstalling its
+      # runtime into System32, and the action only adds <sdk>\bin to PATH. Put
+      # the folder holding vulkan-1.dll (normally <sdk>\runtime\x64) on PATH so
+      # the loader resolves for vulkaninfo and the app at runtime.
+      - name: Put the Vulkan runtime on PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dll = @(
+            (Join-Path $env:VULKAN_SDK 'runtime\x64\vulkan-1.dll'),
+            (Join-Path $env:VULKAN_SDK 'bin\vulkan-1.dll')
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dll) {
+            $found = Get-ChildItem -Path $env:VULKAN_SDK -Filter 'vulkan-1.dll' -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if ($found) { $dll = $found.FullName }
+          }
+          if (-not $dll) {
+            Write-Host "::error::vulkan-1.dll was not found under $env:VULKAN_SDK"
+            exit 1
+          }
+          $runtime = Split-Path -Parent $dll
+          $runtime | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Write-Host "runtime loader: $dll (added $runtime to PATH)"
 
       # The presets use Ninja, so cl.exe has to be on PATH rather than launched
       # through the Visual Studio generator.
@@ -101,15 +131,82 @@ jobs:
       - name: Build
         run: cmake --build --preset ci
 
-      # Build-only on Windows for now. This job proves MSVC compiles the C++20
-      # sources with /W4 /WX, links the Vulkan SDK's import library and builds
-      # GLFW's Win32 backend. It does NOT run the binary: the hosted runner has no
-      # preinstalled Vulkan ICD, so the loader would find no driver and fail
-      # before reaching this code. Not covered here: loading vulkan-1.dll on
-      # Windows, creating an instance against a driver, and opening the Win32
-      # window - all of which the Linux job does exercise (lavapipe under Xvfb).
-      # Closing the gap needs a software ICD (lavapipe or SwiftShader) plus a
-      # Windows timeout harness; deferred to a follow-up.
+      # Show what the loader will resolve at runtime, then what it sees as
+      # devices. This is the Windows counterpart of the Linux device report and
+      # proves vulkan-1.dll is found at runtime, not just linked at build time.
+      - name: Report Vulkan devices
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $loader = where.exe vulkan-1.dll
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host '::error::vulkan-1.dll was not found on PATH at runtime'
+            exit 1
+          }
+          Write-Host "runtime loader: $loader"
+          vulkaninfo --summary
+
+      # The Windows counterpart of the Linux smoke step. This job proves MSVC
+      # compiles the C++20 sources with /W4 /WX, links the Vulkan import library
+      # and builds GLFW's Win32 backend, then loads vulkan-1.dll at runtime,
+      # creates an instance against the lavapipe ICD and opens the Win32 window.
+      # coreutils `timeout` and exit 124 are POSIX-only, so liveness is checked
+      # with Process.WaitForExit(ms): the process must still be in its event
+      # loop after 10 seconds (the Linux job uses 5; lavapipe starts slower on
+      # Windows). An early exit - even with 0 - or a crash fails the job, as does
+      # a missing startup line. Hardware-GPU testing is out of scope; hosted
+      # runners have no GPU.
+      - name: Smoke run on the software driver
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $out = 'run.log'
+          $err = 'run.err.log'
+          Remove-Item $out, $err -ErrorAction SilentlyContinue
+
+          $p = Start-Process -FilePath 'build\ci\bin\gfx_pipeline.exe' `
+            -RedirectStandardOutput $out -RedirectStandardError $err `
+            -PassThru -NoNewWindow
+
+          $exited = $p.WaitForExit(10000)
+          $aliveAtTimeout = -not $exited
+          if ($aliveAtTimeout -and -not $p.HasExited) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          }
+          $p.WaitForExit()
+
+          # Merge stderr into one log before asserting so the uploaded artifact
+          # and the report job's excerpt carry the full output on any failure.
+          if (Test-Path $err) { Get-Content $err | Add-Content $out }
+          $log = Get-Content $out -Raw
+
+          function Fail([string]$message) {
+            Write-Host "::error::$message"
+            exit 1
+          }
+
+          if ($log -notmatch 'vulkan: instance created at') {
+            Fail 'no Vulkan instance was created'
+          }
+          if ($log -notmatch 'vulkan: [1-9][0-9]* physical device\(s\) visible') {
+            Fail 'no Vulkan physical device was visible'
+          }
+          if ($log -notmatch 'window: 1280x720 open') {
+            Fail 'the window never opened'
+          }
+          if (-not $aliveAtTimeout) {
+            Fail "expected the process to still be in its event loop after 10s; it exited with $($p.ExitCode)"
+          }
+          Write-Host 'smoke run OK (still in the event loop at timeout)'
+
+      - name: Upload run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-run-log
+          path: run.log
+          if-no-files-found: ignore
 
   # Publishes each build job's verdict as a commit status. Check runs are not
   # readable with a fine-grained personal access token (GitHub does not expose a
@@ -177,18 +274,41 @@ jobs:
           printf '### CI failure excerpt\n\n' >> "$body"
 
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id)\t\(.name)"' \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and .name != "report / statuses") | "\(.id)\t\(.name)"' \
           | while IFS=$'\t' read -r id name; do
-              printf '**%s**\n\n```\n' "$name" >> "$body"
+              printf '**%s**\n\n' "$name" >> "$body"
+              failed_steps=$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${id}" \
+                --jq '[.steps[] | select(.conclusion == "failure") | .name] | join(", ")' 2>/dev/null || true)
+              if [ -n "${failed_steps:-}" ]; then
+                printf 'Failed step(s): %s\n\n' "$failed_steps" >> "$body"
+              fi
+              printf '```\n' >> "$body"
               # The log is published a moment after the job leaves the queue.
-              for attempt in 1 2 3 4 5; do
-                if gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${id}/logs" > /tmp/job.log 2>/dev/null; then
+              # curl -L follows the redirect to the blob and treats a non-2xx
+              # as failure, so the retry loop below actually waits for the log.
+              got_log=0
+              for attempt in 1 2 3 4 5 6 7 8; do
+                if curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+                     "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/jobs/${id}/logs" \
+                     -o /tmp/job.log && [ -s /tmp/job.log ]; then
+                  got_log=1
                   break
                 fi
                 sleep $(( attempt * 3 ))
               done
-              tail -n 40 /tmp/job.log 2>/dev/null | sed -e 's/^[0-9T:.-]*Z\? //' >> "$body" \
-                || printf '(log unavailable)\n' >> "$body"
+              if [ "$got_log" -eq 1 ]; then
+                # A failed job ends in post-job cleanup lines; quote the error
+                # annotations and their context instead of the last 40 lines.
+                excerpt=$(grep -B 25 -A 5 -E '##\[error\]|::error::' /tmp/job.log \
+                  | sed -e 's/^[0-9T:.-]*Z\? //' | tail -n 120 || true)
+                if [ -n "$excerpt" ]; then
+                  printf '%s\n' "$excerpt" >> "$body"
+                else
+                  tail -n 40 /tmp/job.log | sed -e 's/^[0-9T:.-]*Z\? //' >> "$body"
+                fi
+              else
+                printf '(log unavailable)\n' >> "$body"
+              fi
               printf '```\n\n' >> "$body"
             done
 
