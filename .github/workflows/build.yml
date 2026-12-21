@@ -251,7 +251,13 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" \
             --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and .name != "report / statuses") | "\(.id)\t\(.name)"' \
           | while IFS=$'\t' read -r id name; do
-              printf '**%s**\n\n```\n' "$name" >> "$body"
+              printf '**%s**\n\n' "$name" >> "$body"
+              failed_steps=$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${id}" \
+                --jq '[.steps[] | select(.conclusion == "failure") | .name] | join(", ")' 2>/dev/null || true)
+              if [ -n "${failed_steps:-}" ]; then
+                printf 'Failed step(s): %s\n\n' "$failed_steps" >> "$body"
+              fi
+              printf '```\n' >> "$body"
               # The log is published a moment after the job leaves the queue.
               # curl -L follows the redirect to the blob and treats a non-2xx
               # as failure, so the retry loop below actually waits for the log.
@@ -266,7 +272,15 @@ jobs:
                 sleep $(( attempt * 3 ))
               done
               if [ "$got_log" -eq 1 ]; then
-                tail -n 40 /tmp/job.log | sed -e 's/^[0-9T:.-]*Z\? //' >> "$body"
+                # A failed job ends in post-job cleanup lines; quote the error
+                # annotations and their context instead of the last 40 lines.
+                excerpt=$(grep -B 25 -A 5 -E '##\[error\]|::error::' /tmp/job.log \
+                  | sed -e 's/^[0-9T:.-]*Z\? //' | tail -n 120 || true)
+                if [ -n "$excerpt" ]; then
+                  printf '%s\n' "$excerpt" >> "$body"
+                else
+                  tail -n 40 /tmp/job.log | sed -e 's/^[0-9T:.-]*Z\? //' >> "$body"
+                fi
               else
                 printf '(log unavailable)\n' >> "$body"
               fi
