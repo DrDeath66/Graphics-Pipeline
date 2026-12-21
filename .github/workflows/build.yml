@@ -101,8 +101,15 @@ jobs:
       - name: Build
         run: cmake --build --preset ci
 
-      # No runtime check here on purpose: the runner has no Vulkan driver, so a
-      # windowed run would fail for reasons that say nothing about this code.
+      # Build-only on Windows for now. This job proves MSVC compiles the C++20
+      # sources with /W4 /WX, links the Vulkan SDK's import library and builds
+      # GLFW's Win32 backend. It does NOT run the binary: the hosted runner has no
+      # preinstalled Vulkan ICD, so the loader would find no driver and fail
+      # before reaching this code. Not covered here: loading vulkan-1.dll on
+      # Windows, creating an instance against a driver, and opening the Win32
+      # window - all of which the Linux job does exercise (lavapipe under Xvfb).
+      # Closing the gap needs a software ICD (lavapipe or SwiftShader) plus a
+      # Windows timeout harness; deferred to a follow-up.
 
   # Publishes each build job's verdict as a commit status. Check runs are not
   # readable with a fine-grained personal access token (GitHub does not expose a
