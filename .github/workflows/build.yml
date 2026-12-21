@@ -1,0 +1,195 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# One run per ref: a new push supersedes whatever is in flight.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: linux / gcc
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        # v7 is the first line that initialises the local repository with the
+        # object format of the remote (actions/checkout#2439, released in
+        # v6.0.3). This repository uses SHA-256 object IDs, and earlier versions
+        # always init a SHA-1 repo, so the fetch dies with
+        # "fatal: couldn't find remote ref <64-hex>" and git exit 128.
+        uses: actions/checkout@v7
+
+      - name: Install toolchain, loader and a software driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            libvulkan-dev \
+            vulkan-tools \
+            xorg-dev \
+            mesa-vulkan-drivers \
+            xvfb
+
+      - name: Configure
+        # Warnings are fatal in CI, where the compiler is pinned; locally they are not.
+        run: cmake --preset ci -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
+      - name: Build
+        run: cmake --build --preset ci
+
+      - name: Report Vulkan devices
+        run: vulkaninfo --summary
+
+      - name: Smoke run on a virtual display
+        shell: bash
+        run: |
+          set +e
+          xvfb-run -a --server-args="-screen 0 1280x720x24" \
+            timeout 5 ./build/ci/bin/gfx_pipeline 2>&1 | tee run.log
+          status=${PIPESTATUS[0]}
+          set -e
+
+          grep -q "vulkan: instance created at" run.log \
+            || { echo "::error::no Vulkan instance was created"; exit 1; }
+          grep -q "window: 1280x720 open" run.log \
+            || { echo "::error::the window never opened"; exit 1; }
+          if [ "$status" -ne 124 ]; then
+            echo "::error::expected exit 124 (event loop running), got $status"
+            exit 1
+          fi
+          echo "smoke run OK (exit $status: still in the event loop)"
+
+      - name: Upload run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-run-log
+          path: run.log
+          if-no-files-found: ignore
+
+  windows:
+    name: windows / msvc
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # windows-2022 ships CMake 3.31 and Ninja 1.13 but no Vulkan SDK.
+      - name: Install Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          cache: true
+          stripdown: true
+
+      # The presets use Ninja, so cl.exe has to be on PATH rather than launched
+      # through the Visual Studio generator.
+      - name: Put MSVC on PATH
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        run: cmake --preset ci -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
+      - name: Build
+        run: cmake --build --preset ci
+
+      # Build-only on Windows for now. This job proves MSVC compiles the C++20
+      # sources with /W4 /WX, links the Vulkan SDK's import library and builds
+      # GLFW's Win32 backend. It does NOT run the binary: the hosted runner has no
+      # preinstalled Vulkan ICD, so the loader would find no driver and fail
+      # before reaching this code. Not covered here: loading vulkan-1.dll on
+      # Windows, creating an instance against a driver, and opening the Win32
+      # window - all of which the Linux job does exercise (lavapipe under Xvfb).
+      # Closing the gap needs a software ICD (lavapipe or SwiftShader) plus a
+      # Windows timeout harness; deferred to a follow-up.
+
+  # Publishes each build job's verdict as a commit status. Check runs are not
+  # readable with a fine-grained personal access token (GitHub does not expose a
+  # "Checks" permission for them), commit statuses are, so the result of a run is
+  # queryable from a token, a CLI or branch protection without an Actions scope.
+  #
+  # needs + if: always() rather than a step inside each job: a cancelled or
+  # skipped job still reports its own result this way. A run cancelled by
+  # `concurrency` above never reaches this job, which is intended - that SHA is
+  # already superseded.
+  report:
+    name: report / statuses
+    needs: [linux, windows]
+    if: always()
+    runs-on: ubuntu-24.04
+    # Job-level permissions replace the top-level block for this job only.
+    permissions:
+      contents: read
+      statuses: write        # post the per-job verdicts
+      pull-requests: write   # comment the failing log excerpt
+      actions: read          # read the job logs to quote in that comment
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # No checkout in this job, so gh cannot infer the repository from a remote.
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Publish one commit status per build job
+        env:
+          LINUX: ${{ needs.linux.result }}
+          WINDOWS: ${{ needs.windows.result }}
+        run: |
+          set -euo pipefail
+
+          post() {
+            # $1 = context, $2 = job result; commit statuses have no "cancelled".
+            context=$1
+            case "$2" in
+              success) state=success ;;
+              failure) state=failure ;;
+              *)       state=error ;;
+            esac
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${SHA}" \
+              -f state="$state" \
+              -f context="$context" \
+              -f description="${2:-unknown}" \
+              -f target_url="$RUN_URL" >/dev/null
+            echo "${context}: ${state} (${2})"
+          }
+
+          post "ci / linux (gcc)" "$LINUX"
+          post "ci / windows (msvc)" "$WINDOWS"
+
+      - name: Comment the failing log excerpt
+        if: github.event_name == 'pull_request' && (needs.linux.result != 'success' || needs.windows.result != 'success')
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          MARKER: "<!-- ci-log-excerpt -->"
+        run: |
+          set -euo pipefail
+
+          body=$(mktemp)
+          printf '%s\n' "$MARKER" >> "$body"
+          printf '### CI failure excerpt\n\n' >> "$body"
+
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id)\t\(.name)"' \
+          | while IFS=$'\t' read -r id name; do
+              printf '**%s**\n\n```\n' "$name" >> "$body"
+              # The log is published a moment after the job leaves the queue.
+              for attempt in 1 2 3 4 5; do
+                if gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${id}/logs" > /tmp/job.log 2>/dev/null; then
+                  break
+                fi
+                sleep $(( attempt * 3 ))
+              done
+              tail -n 40 /tmp/job.log 2>/dev/null | sed -e 's/^[0-9T:.-]*Z\? //' >> "$body" \
+                || printf '(log unavailable)\n' >> "$body"
+              printf '```\n\n' >> "$body"
+            done
+
+          gh pr comment "$PR" --body-file "$body"
