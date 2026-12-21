@@ -21,6 +21,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Pin the commit under test. On pull_request events github.sha is an
+          # ephemeral merge commit (refs/pull/N/merge) that GitHub recreates or
+          # drops; checking it out races and fails with
+          # "couldn't find remote ref <sha>". The head commit always exists.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install toolchain, loader and a software driver
         run: |
@@ -76,6 +82,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       # windows-2022 ships CMake 3.31 and Ninja 1.13 but no Vulkan SDK.
       - name: Install Vulkan SDK
