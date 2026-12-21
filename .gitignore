@@ -1,0 +1,30 @@
+# Build output
+build/
+out/
+cmake-build-*/
+CMakeUserPresets.json
+
+# Compiler / tooling artefacts
+compile_commands.json
+.cache/
+.vs/
+.idea/
+.vscode/
+*.user
+
+# Object and binary files that leak outside build/
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.exe
+*.pdb
+*.ilk
+
+# Shader intermediates
+*.spv.tmp
+
+# OS noise
+.DS_Store
+Thumbs.db
