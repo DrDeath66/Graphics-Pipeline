@@ -48,7 +48,14 @@ Directories for the renderer (`src/gfx/`), shaders, tests and tools are created
 by the changes that need them, not in advance. `docs/architecture.md` states the
 rules, `docs/adr/0001-stack.md` records why the stack is what it is.
 
+## Continuous integration
+
+`.github/workflows/build.yml` runs on every push and pull request: a Linux job
+(GCC, Ninja) builds the `ci` preset and then smoke-runs the binary against the
+lavapipe software driver on a virtual display, and a Windows job (MSVC) builds
+the same preset. Warnings are errors in CI only, where the compiler is pinned.
+
 ## Not here yet
 
-Rendering, shaders, tests, assets, and continuous integration. Each is tracked
-as its own piece of work rather than promised in this file.
+Rendering, shaders, tests and assets. Each is tracked as its own piece of work
+rather than promised in this file.

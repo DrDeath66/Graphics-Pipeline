@@ -1,0 +1,100 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# One run per ref: a new push supersedes whatever is in flight.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: linux / gcc
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain, loader and a software driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            libvulkan-dev \
+            vulkan-tools \
+            xorg-dev \
+            mesa-vulkan-drivers \
+            xvfb
+
+      - name: Configure
+        # Warnings are fatal in CI, where the compiler is pinned; locally they are not.
+        run: cmake --preset ci -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
+      - name: Build
+        run: cmake --build --preset ci
+
+      - name: Report Vulkan devices
+        run: vulkaninfo --summary
+
+      - name: Smoke run on a virtual display
+        shell: bash
+        run: |
+          set +e
+          xvfb-run -a --server-args="-screen 0 1280x720x24" \
+            timeout 5 ./build/ci/bin/gfx_pipeline 2>&1 | tee run.log
+          status=${PIPESTATUS[0]}
+          set -e
+
+          grep -q "vulkan: instance created at" run.log \
+            || { echo "::error::no Vulkan instance was created"; exit 1; }
+          grep -q "window: 1280x720 open" run.log \
+            || { echo "::error::the window never opened"; exit 1; }
+          if [ "$status" -ne 124 ]; then
+            echo "::error::expected exit 124 (event loop running), got $status"
+            exit 1
+          fi
+          echo "smoke run OK (exit $status: still in the event loop)"
+
+      - name: Upload run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-run-log
+          path: run.log
+          if-no-files-found: ignore
+
+  windows:
+    name: windows / msvc
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # windows-2022 ships CMake 3.31 and Ninja 1.13 but no Vulkan SDK.
+      - name: Install Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          install_runtime: true
+          cache: true
+          stripdown: true
+
+      # The presets use Ninja, so cl.exe has to be on PATH rather than launched
+      # through the Visual Studio generator.
+      - name: Put MSVC on PATH
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        run: cmake --preset ci -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
+      - name: Build
+        run: cmake --build --preset ci
+
+      # No runtime check here on purpose: the runner has no Vulkan driver, so a
+      # windowed run would fail for reasons that say nothing about this code.
