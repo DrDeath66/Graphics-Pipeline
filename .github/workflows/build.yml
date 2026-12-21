@@ -103,3 +103,84 @@ jobs:
 
       # No runtime check here on purpose: the runner has no Vulkan driver, so a
       # windowed run would fail for reasons that say nothing about this code.
+
+  # Publishes each build job's verdict as a commit status. Check runs are not
+  # readable with a fine-grained personal access token (GitHub does not expose a
+  # "Checks" permission for them), commit statuses are, so the result of a run is
+  # queryable from a token, a CLI or branch protection without an Actions scope.
+  #
+  # needs + if: always() rather than a step inside each job: a cancelled or
+  # skipped job still reports its own result this way. A run cancelled by
+  # `concurrency` above never reaches this job, which is intended - that SHA is
+  # already superseded.
+  report:
+    name: report / statuses
+    needs: [linux, windows]
+    if: always()
+    runs-on: ubuntu-24.04
+    # Job-level permissions replace the top-level block for this job only.
+    permissions:
+      contents: read
+      statuses: write        # post the per-job verdicts
+      pull-requests: write   # comment the failing log excerpt
+      actions: read          # read the job logs to quote in that comment
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Publish one commit status per build job
+        env:
+          LINUX: ${{ needs.linux.result }}
+          WINDOWS: ${{ needs.windows.result }}
+        run: |
+          set -euo pipefail
+
+          post() {
+            # $1 = context, $2 = job result; commit statuses have no "cancelled".
+            context=$1
+            case "$2" in
+              success) state=success ;;
+              failure) state=failure ;;
+              *)       state=error ;;
+            esac
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${SHA}" \
+              -f state="$state" \
+              -f context="$context" \
+              -f description="${2:-unknown}" \
+              -f target_url="$RUN_URL" >/dev/null
+            echo "${context}: ${state} (${2})"
+          }
+
+          post "ci / linux (gcc)" "$LINUX"
+          post "ci / windows (msvc)" "$WINDOWS"
+
+      - name: Comment the failing log excerpt
+        if: github.event_name == 'pull_request' && (needs.linux.result != 'success' || needs.windows.result != 'success')
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          MARKER: "<!-- ci-log-excerpt -->"
+        run: |
+          set -euo pipefail
+
+          body=$(mktemp)
+          printf '%s\n' "$MARKER" >> "$body"
+          printf '### CI failure excerpt\n\n' >> "$body"
+
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id)\t\(.name)"' \
+          | while IFS=$'\t' read -r id name; do
+              printf '**%s**\n\n```\n' "$name" >> "$body"
+              # The log is published a moment after the job leaves the queue.
+              for attempt in 1 2 3 4 5; do
+                if gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${id}/logs" > /tmp/job.log 2>/dev/null; then
+                  break
+                fi
+                sleep $(( attempt * 3 ))
+              done
+              tail -n 40 /tmp/job.log 2>/dev/null | sed -e 's/^[0-9T:.-]*Z\? //' >> "$body" \
+                || printf '(log unavailable)\n' >> "$body"
+              printf '```\n\n' >> "$body"
+            done
+
+          gh pr comment "$PR" --body-file "$body"
