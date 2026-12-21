@@ -89,6 +89,11 @@ jobs:
           install_runtime: true
           cache: true
           stripdown: true
+          # The runner has no GPU driver. Lavapipe is Mesa's software Vulkan ICD;
+          # the action registers its manifest in the Windows Vulkan driver
+          # registry key, which the loader reads even for elevated processes
+          # (which ignore VK_DRIVER_FILES / VK_ICD_FILENAMES).
+          install_lavapipe: true
 
       # The presets use Ninja, so cl.exe has to be on PATH rather than launched
       # through the Visual Studio generator.
@@ -101,15 +106,82 @@ jobs:
       - name: Build
         run: cmake --build --preset ci
 
-      # Build-only on Windows for now. This job proves MSVC compiles the C++20
-      # sources with /W4 /WX, links the Vulkan SDK's import library and builds
-      # GLFW's Win32 backend. It does NOT run the binary: the hosted runner has no
-      # preinstalled Vulkan ICD, so the loader would find no driver and fail
-      # before reaching this code. Not covered here: loading vulkan-1.dll on
-      # Windows, creating an instance against a driver, and opening the Win32
-      # window - all of which the Linux job does exercise (lavapipe under Xvfb).
-      # Closing the gap needs a software ICD (lavapipe or SwiftShader) plus a
-      # Windows timeout harness; deferred to a follow-up.
+      # Show what the loader will resolve at runtime, then what it sees as
+      # devices. This is the Windows counterpart of the Linux device report and
+      # proves vulkan-1.dll is found at runtime, not just linked at build time.
+      - name: Report Vulkan devices
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $loader = where.exe vulkan-1.dll
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host '::error::vulkan-1.dll was not found on PATH at runtime'
+            exit 1
+          }
+          Write-Host "runtime loader: $loader"
+          vulkaninfo --summary
+
+      # The Windows counterpart of the Linux smoke step. This job proves MSVC
+      # compiles the C++20 sources with /W4 /WX, links the Vulkan import library
+      # and builds GLFW's Win32 backend, then loads vulkan-1.dll at runtime,
+      # creates an instance against the lavapipe ICD and opens the Win32 window.
+      # coreutils `timeout` and exit 124 are POSIX-only, so liveness is checked
+      # with Process.WaitForExit(ms): the process must still be in its event
+      # loop after 10 seconds (the Linux job uses 5; lavapipe starts slower on
+      # Windows). An early exit - even with 0 - or a crash fails the job, as does
+      # a missing startup line. Hardware-GPU testing is out of scope; hosted
+      # runners have no GPU.
+      - name: Smoke run on the software driver
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $out = 'run.log'
+          $err = 'run.err.log'
+          Remove-Item $out, $err -ErrorAction SilentlyContinue
+
+          $p = Start-Process -FilePath 'build\ci\bin\gfx_pipeline.exe' `
+            -RedirectStandardOutput $out -RedirectStandardError $err `
+            -PassThru -NoNewWindow
+
+          $exited = $p.WaitForExit(10000)
+          $aliveAtTimeout = -not $exited
+          if ($aliveAtTimeout -and -not $p.HasExited) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          }
+          $p.WaitForExit()
+
+          # Merge stderr into one log before asserting so the uploaded artifact
+          # and the report job's excerpt carry the full output on any failure.
+          if (Test-Path $err) { Get-Content $err | Add-Content $out }
+          $log = Get-Content $out -Raw
+
+          function Fail([string]$message) {
+            Write-Host "::error::$message"
+            exit 1
+          }
+
+          if ($log -notmatch 'vulkan: instance created at') {
+            Fail 'no Vulkan instance was created'
+          }
+          if ($log -notmatch 'vulkan: [1-9][0-9]* physical device\(s\) visible') {
+            Fail 'no Vulkan physical device was visible'
+          }
+          if ($log -notmatch 'window: 1280x720 open') {
+            Fail 'the window never opened'
+          }
+          if (-not $aliveAtTimeout) {
+            Fail "expected the process to still be in its event loop after 10s; it exited with $($p.ExitCode)"
+          }
+          Write-Host 'smoke run OK (still in the event loop at timeout)'
+
+      - name: Upload run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-run-log
+          path: run.log
+          if-no-files-found: ignore
 
   # Publishes each build job's verdict as a commit status. Check runs are not
   # readable with a fine-grained personal access token (GitHub does not expose a
