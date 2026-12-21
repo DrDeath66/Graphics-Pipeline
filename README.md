@@ -16,7 +16,7 @@ drawn yet.
 | Build | CMake ≥ 3.24, Ninja | CMake ≥ 3.24, Ninja |
 | Vulkan | `libvulkan-dev` (loader + headers) | Vulkan SDK 1.3+ |
 | GLFW | optional: `libglfw3-dev` 3.4 | not needed (fetched) |
-| Display | X11 or Wayland for the window demo | — |
+| Display | X11 or Wayland for the window demo | desktop session for the window demo |
 
 GLFW is used from the system when a 3.4 package is found and fetched from a
 pinned source tag otherwise. On Linux the source build needs the X11 development
@@ -50,10 +50,13 @@ rules, `docs/adr/0001-stack.md` records why the stack is what it is.
 
 ## Continuous integration
 
-`.github/workflows/build.yml` runs on every push and pull request: a Linux job
-(GCC, Ninja) builds the `ci` preset and then smoke-runs the binary against the
-lavapipe software driver on a virtual display, and a Windows job (MSVC) builds
-the same preset. Warnings are errors in CI only, where the compiler is pinned.
+`.github/workflows/build.yml` runs on every push and pull request. A Linux job
+(GCC, Ninja) builds the `ci` preset and smoke-runs the binary against the
+lavapipe software driver on a virtual display; a Windows job (MSVC) builds the
+same preset and smoke-runs it under lavapipe on the runner's desktop. Both
+assert the Vulkan instance and window lines, require the process to still be in
+its event loop at a timeout, and upload the run log as an artifact. Warnings
+are errors in CI only, where the compiler is pinned.
 
 ## Not here yet
 
