@@ -249,18 +249,27 @@ jobs:
           printf '### CI failure excerpt\n\n' >> "$body"
 
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id)\t\(.name)"' \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and .name != "report / statuses") | "\(.id)\t\(.name)"' \
           | while IFS=$'\t' read -r id name; do
               printf '**%s**\n\n```\n' "$name" >> "$body"
               # The log is published a moment after the job leaves the queue.
-              for attempt in 1 2 3 4 5; do
-                if gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${id}/logs" > /tmp/job.log 2>/dev/null; then
+              # curl -L follows the redirect to the blob and treats a non-2xx
+              # as failure, so the retry loop below actually waits for the log.
+              got_log=0
+              for attempt in 1 2 3 4 5 6 7 8; do
+                if curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+                     "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/jobs/${id}/logs" \
+                     -o /tmp/job.log && [ -s /tmp/job.log ]; then
+                  got_log=1
                   break
                 fi
                 sleep $(( attempt * 3 ))
               done
-              tail -n 40 /tmp/job.log 2>/dev/null | sed -e 's/^[0-9T:.-]*Z\? //' >> "$body" \
-                || printf '(log unavailable)\n' >> "$body"
+              if [ "$got_log" -eq 1 ]; then
+                tail -n 40 /tmp/job.log | sed -e 's/^[0-9T:.-]*Z\? //' >> "$body"
+              else
+                printf '(log unavailable)\n' >> "$body"
+              fi
               printf '```\n\n' >> "$body"
             done
 
