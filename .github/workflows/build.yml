@@ -95,6 +95,31 @@ jobs:
           # (which ignore VK_DRIVER_FILES / VK_ICD_FILENAMES).
           install_lavapipe: true
 
+      # With the actions cache, the SDK is restored without reinstalling its
+      # runtime into System32, and the action only adds <sdk>\bin to PATH. Put
+      # the folder holding vulkan-1.dll (normally <sdk>\runtime\x64) on PATH so
+      # the loader resolves for vulkaninfo and the app at runtime.
+      - name: Put the Vulkan runtime on PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dll = @(
+            (Join-Path $env:VULKAN_SDK 'runtime\x64\vulkan-1.dll'),
+            (Join-Path $env:VULKAN_SDK 'bin\vulkan-1.dll')
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dll) {
+            $found = Get-ChildItem -Path $env:VULKAN_SDK -Filter 'vulkan-1.dll' -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if ($found) { $dll = $found.FullName }
+          }
+          if (-not $dll) {
+            Write-Host "::error::vulkan-1.dll was not found under $env:VULKAN_SDK"
+            exit 1
+          }
+          $runtime = Split-Path -Parent $dll
+          $runtime | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Write-Host "runtime loader: $dll (added $runtime to PATH)"
+
       # The presets use Ninja, so cl.exe has to be on PATH rather than launched
       # through the Visual Studio generator.
       - name: Put MSVC on PATH
