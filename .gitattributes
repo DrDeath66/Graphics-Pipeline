@@ -1,0 +1,27 @@
+# Normalise text on commit; override per type below.
+* text=auto eol=lf
+
+# Explicit text types — never let a shader or config get CRLF.
+CMakeLists.txt text eol=lf
+*.cmake        text eol=lf
+*.json         text eol=lf
+*.md           text eol=lf
+*.h            text eol=lf
+*.hpp          text eol=lf
+*.cpp          text eol=lf
+*.glsl         text eol=lf
+*.vert         text eol=lf
+*.frag         text eol=lf
+*.comp         text eol=lf
+
+# Binary — no diff, no EOL conversion.
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.ktx2  binary
+*.dds   binary
+*.spv   binary
+*.bin   binary
+
+# Treat generated/vendored trees as vendored in diffs and language stats.
+build/**   linguist-vendored

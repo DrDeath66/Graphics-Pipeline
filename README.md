@@ -1,1 +1,54 @@
-# Graphics-Pipeline
+# Graphics Pipeline
+
+A renderer built from first principles: C++20, CMake, Vulkan. No engine, no
+framework — instance, device, swapchain, pipeline and synchronisation are all
+explicit here.
+
+**Status:** scaffold. The program creates a Vulkan instance, reports the loader
+version and the visible physical devices, then opens an empty window. Nothing is
+drawn yet.
+
+## Requirements
+
+| | Linux | Windows |
+|---|---|---|
+| Compiler | GCC 11+ / Clang 14+ | MSVC 2022 (19.3x) |
+| Build | CMake ≥ 3.24, Ninja | CMake ≥ 3.24, Ninja |
+| Vulkan | `libvulkan-dev` (loader + headers) | Vulkan SDK 1.3+ |
+| GLFW | optional: `libglfw3-dev` 3.4 | not needed (fetched) |
+| Display | X11 or Wayland for the window demo | — |
+
+GLFW is used from the system when a 3.4 package is found and fetched from a
+pinned source tag otherwise. On Linux the source build needs the X11 development
+headers (`xorg-dev`) or the Wayland equivalents.
+
+## Build
+
+```bash
+cmake --preset dev
+cmake --build --preset dev
+./build/dev/bin/gfx_pipeline      # build\dev\bin\gfx_pipeline.exe on Windows
+```
+
+`debug` and `ci` presets exist alongside `dev`; all three write into
+`build/<preset>/`. Expect a non-zero exit on a headless machine — the Vulkan
+probe runs, then window creation legitimately fails.
+
+## Layout
+
+```
+CMakeLists.txt      one top-level build; targets added as modules appear
+CMakePresets.json   dev / debug / ci
+include/gfx/        public headers of the engine library
+src/app/            executable entry point
+docs/               architecture rules and ADRs
+```
+
+Directories for the renderer (`src/gfx/`), shaders, tests and tools are created
+by the changes that need them, not in advance. `docs/architecture.md` states the
+rules, `docs/adr/0001-stack.md` records why the stack is what it is.
+
+## Not here yet
+
+Rendering, shaders, tests, assets, and continuous integration. Each is tracked
+as its own piece of work rather than promised in this file.
