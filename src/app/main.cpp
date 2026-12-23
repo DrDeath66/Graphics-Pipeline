@@ -7,11 +7,10 @@
 // No rendering yet — the swapchain and render loop arrive with the first
 // renderer target (see docs/architecture.md).
 
+#include <GLFW/glfw3.h>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-
-#include <GLFW/glfw3.h>
 #include <vulkan/vulkan.h>
 
 namespace {
@@ -97,8 +96,8 @@ bool probeWindow() {
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
-    GLFWwindow* window = glfwCreateWindow(kWindowWidth, kWindowHeight, "Graphics Pipeline", nullptr,
-                                          nullptr);
+    GLFWwindow* window =
+        glfwCreateWindow(kWindowWidth, kWindowHeight, "Graphics Pipeline", nullptr, nullptr);
     if (window == nullptr) {
         std::fprintf(stderr, "window: glfwCreateWindow failed\n");
         glfwTerminate();
@@ -117,7 +116,7 @@ bool probeWindow() {
     return true;
 }
 
-}  // namespace
+} // namespace
 
 int main() {
     // Unbuffered so info (stdout) and error (stderr) lines interleave in order.
