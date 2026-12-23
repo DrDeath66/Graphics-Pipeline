@@ -306,7 +306,7 @@ jobs:
           | while IFS=$'\t' read -r id name; do
               printf '**%s**\n\n' "$name" >> "$body"
               failed_steps=$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${id}" \
-                --jq '[.steps[] | select(.conclusion == "failure") | .name] | join(", ")]' 2>/dev/null || true)
+                --jq '[.steps[] | select(.conclusion == "failure") | .name] | join(", ")' 2>/dev/null || true)
               if [ -n "${failed_steps:-}" ]; then
                 printf 'Failed step(s): %s\n\n' "$failed_steps" >> "$body"
               fi
