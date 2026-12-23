@@ -1,0 +1,17 @@
+version: 2
+updates:
+  # The four actions in .github/workflows/build.yml are pinned to commit SHAs.
+  # A pin with no update path rots silently, so it ships with this entry.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # actions/checkout carries a floor, not only a version: v6.0.3 is the first
+    # release that initialises the working repository with the remote's object
+    # format (actions/checkout#2439). This repository uses SHA-256 object ids, so
+    # anything earlier fetches with "fatal: couldn't find remote ref <64-hex>"
+    # and fails every run at git exit 128. Refuse to propose one.
+    ignore:
+      - dependency-name: actions/checkout
+        versions:
+          - "< 6.0.3"
