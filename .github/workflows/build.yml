@@ -25,7 +25,12 @@ jobs:
         # v6.0.3). This repository uses SHA-256 object IDs, and earlier versions
         # always init a SHA-1 repo, so the fetch dies with
         # "fatal: couldn't find remote ref <64-hex>" and git exit 128.
-        uses: actions/checkout@v7
+        #
+        # The pin therefore carries a floor as well as a version: never move it
+        # below v6.0.3, however familiar an older major looks. Every other action
+        # here is pinned for the usual reason - a tag is mutable, so what runs is
+        # whatever its owner last pointed it at - but only this one has a floor.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install toolchain, loader and a software driver
         run: |
@@ -85,7 +90,7 @@ jobs:
 
       - name: Upload run log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: linux-run-log
           path: run.log
@@ -96,11 +101,11 @@ jobs:
     runs-on: windows-2022
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # windows-2022 ships CMake 3.31 and Ninja 1.13 but no Vulkan SDK.
       - name: Install Vulkan SDK
-        uses: jakoch/install-vulkan-sdk-action@v1
+        uses: jakoch/install-vulkan-sdk-action@a1ad645e5ad5074820eecac037d488aa236da65c  # v1.8.2
         with:
           install_runtime: true
           cache: true
@@ -139,7 +144,7 @@ jobs:
       # The presets use Ninja, so cl.exe has to be on PATH rather than launched
       # through the Visual Studio generator.
       - name: Put MSVC on PATH
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756  # v1.13.0
 
       - name: Configure
         run: cmake --preset ci -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
@@ -218,7 +223,7 @@ jobs:
 
       - name: Upload run log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: windows-run-log
           path: run.log
@@ -301,7 +306,7 @@ jobs:
           | while IFS=$'\t' read -r id name; do
               printf '**%s**\n\n' "$name" >> "$body"
               failed_steps=$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${id}" \
-                --jq '[.steps[] | select(.conclusion == "failure") | .name] | join(", ")' 2>/dev/null || true)
+                --jq '[.steps[] | select(.conclusion == "failure") | .name] | join(", ")]' 2>/dev/null || true)
               if [ -n "${failed_steps:-}" ]; then
                 printf 'Failed step(s): %s\n\n' "$failed_steps" >> "$body"
               fi
