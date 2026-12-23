@@ -54,9 +54,10 @@ rules, `docs/adr/0001-stack.md` records why the stack is what it is.
 (GCC, Ninja) builds the `ci` preset and smoke-runs the binary against the
 lavapipe software driver on a virtual display; a Windows job (MSVC) builds the
 same preset and smoke-runs it under lavapipe on the runner's desktop. Both
-assert the Vulkan instance and window lines, require the process to still be in
-its event loop at a timeout, and upload the run log as an artifact. Warnings
-are errors in CI only, where the compiler is pinned.
+assert that an instance was created, that at least one physical device is
+visible and that the window opened, require the process to still be in its event
+loop at a timeout, and upload the run log as an artifact. Warnings are errors in
+CI only, where the compiler is pinned.
 
 A third job republishes each build job's verdict as a commit status, so a run
 can be read by a token that lacks the Checks permission. It is skipped for pull

@@ -59,6 +59,11 @@ jobs:
 
           grep -q "vulkan: instance created at" run.log \
             || { echo "::error::no Vulkan instance was created"; exit 1; }
+          # vkCreateInstance succeeds with no ICD exposing a single device, so the
+          # instance line alone does not prove a driver was reached. Mirrors the
+          # anchored count assertion in the Windows smoke step.
+          grep -Eq "vulkan: [1-9][0-9]* physical device\(s\) visible" run.log \
+            || { echo "::error::no Vulkan physical device was visible"; exit 1; }
           grep -q "window: 1280x720 open" run.log \
             || { echo "::error::the window never opened"; exit 1; }
           if [ "$status" -ne 124 ]; then
