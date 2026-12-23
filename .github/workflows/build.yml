@@ -217,10 +217,17 @@ jobs:
   # skipped job still reports its own result this way. A run cancelled by
   # `concurrency` above never reaches this job, which is intended - that SHA is
   # already superseded.
+  #
+  # Fork pull requests are skipped: their token is read-only whatever
+  # `permissions` declares, so a status POST returns 403 and fails this job for a
+  # reason unrelated to the code. A fork PR can never write a status here, so
+  # gating merges on these contexts would make outside contributions
+  # unmergeable - require the check runs instead (linux / gcc, windows / msvc),
+  # which are recorded for fork PRs too.
   report:
     name: report / statuses
     needs: [linux, windows]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     # Job-level permissions replace the top-level block for this job only.
     permissions:

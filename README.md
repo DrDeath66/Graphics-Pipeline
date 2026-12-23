@@ -58,6 +58,10 @@ assert the Vulkan instance and window lines, require the process to still be in
 its event loop at a timeout, and upload the run log as an artifact. Warnings
 are errors in CI only, where the compiler is pinned.
 
+A third job republishes each build job's verdict as a commit status, so a run
+can be read by a token that lacks the Checks permission. It is skipped for pull
+requests from forks, where the token is read-only.
+
 ## Not here yet
 
 Rendering, shaders, tests and assets. Each is tracked as its own piece of work
