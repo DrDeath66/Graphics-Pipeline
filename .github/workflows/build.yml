@@ -30,13 +30,24 @@ jobs:
       - name: Install toolchain, loader and a software driver
         run: |
           sudo apt-get update
+          # clang-format-18, not the unversioned metapackage: .clang-format is
+          # version-sensitive and the tree is verified against 18.
           sudo apt-get install -y --no-install-recommends \
             ninja-build \
             libvulkan-dev \
             vulkan-tools \
             xorg-dev \
             mesa-vulkan-drivers \
-            xvfb
+            xvfb \
+            clang-format-18
+
+      - name: Check formatting
+        # Advisory for now: this is deliberately not one of the ruleset's required
+        # checks. Files are enumerated from the checkout rather than a hand-written
+        # list, so a new source file cannot be silently skipped.
+        run: |
+          git ls-files -z 'src/**/*.cpp' 'src/**/*.h' 'include/**/*.h' \
+            | xargs -0 -r clang-format-18 --dry-run --Werror
 
       - name: Configure
         # Warnings are fatal in CI, where the compiler is pinned; locally they are not.
