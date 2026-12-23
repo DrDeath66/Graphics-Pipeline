@@ -66,3 +66,12 @@ requests from forks, where the token is read-only.
 
 Rendering, shaders, tests and assets. Each is tracked as its own piece of work
 rather than promised in this file.
+
+## License
+
+No license is granted: copyright is retained and all rights are reserved. The
+absence of a `LICENSE` file is deliberate, not an oversight.
+
+The source is published so it can be read. Viewing and forking are all that
+GitHub's terms grant on a public repository; copying, modifying, redistributing
+or reusing this code needs permission first.
