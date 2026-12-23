@@ -15,4 +15,4 @@ namespace gfx {
 
 inline constexpr const char* kProjectName = "Graphics Pipeline";
 
-}  // namespace gfx
+} // namespace gfx

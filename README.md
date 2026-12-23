@@ -59,6 +59,11 @@ visible and that the window opened, require the process to still be in its event
 loop at a timeout, and upload the run log as an artifact. Warnings are errors in
 CI only, where the compiler is pinned.
 
+The Linux job also enforces `.clang-format`: `clang-format --dry-run --Werror`
+over every tracked source and header under `src/` and `include/`, enumerated
+from the checkout rather than a hand-written list. The check is advisory — it is
+not one of the status checks required on `main`.
+
 A third job republishes each build job's verdict as a commit status, so a run
 can be read by a token that lacks the Checks permission. It is skipped for pull
 requests from forks, where the token is read-only.
